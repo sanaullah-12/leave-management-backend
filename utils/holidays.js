@@ -28,6 +28,8 @@ const SPECIFIC = {
   "2026-06-24": { name: "Ashura (9th Muharram)", type: "public" },
   "2026-06-25": { name: "Ashura (10th Muharram)", type: "public" },
   "2026-08-25": { name: "Eid Milad-un-Nabi", type: "public" },
+  // Company day off.
+  "2026-11-27": { name: "Office holiday", type: "public" },
   "2027-03-10": { name: "Eid-ul-Fitr", type: "public" },
   "2027-03-11": { name: "Eid-ul-Fitr", type: "public" },
   "2027-03-12": { name: "Eid-ul-Fitr", type: "public" },
