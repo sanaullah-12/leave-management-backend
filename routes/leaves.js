@@ -10,6 +10,7 @@ const {
   notifyLeaveRequest,
   notifyLeaveApproval,
   notifyLeaveRejection,
+  createNotification,
 } = require("../utils/notifications");
 const SocketService = require("../socket/socketService");
 const {
@@ -445,6 +446,212 @@ router.put(
         message: "Failed to review leave request",
         error: error.message,
       });
+    }
+  }
+);
+
+const EXPLANATION_OUTCOMES = {
+  sick: "Sick leave",
+  casual: "Casual leave",
+  emergency: "Emergency leave",
+  worked: "Worked, the punch was missed",
+};
+
+const shortDate = (d) =>
+  new Date(d).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+
+// Explain an automatically recorded leave day (the employee it charged).
+router.post("/:id/explanation", authenticateToken, async (req, res) => {
+  try {
+    const { outcome, note } = req.body || {};
+    if (!EXPLANATION_OUTCOMES[outcome]) {
+      return res.status(400).json({
+        message: "Choose what happened: sick, casual, emergency or worked",
+      });
+    }
+    const text = String(note || "").trim();
+    if (text.length < 3) {
+      return res.status(400).json({ message: "Add a short note about the day" });
+    }
+    if (text.length > 500) {
+      return res.status(400).json({ message: "Keep the note under 500 characters" });
+    }
+
+    const leave = await Leave.findOne({
+      _id: req.params.id,
+      employee: req.user._id,
+      company: req.user.company._id,
+    });
+    if (!leave) {
+      return res.status(404).json({ message: "Leave not found" });
+    }
+    if (!leave.isAutoMarked) {
+      return res.status(400).json({
+        message: "Only a day recorded automatically can be explained",
+      });
+    }
+    const current = leave.explanation?.status;
+    if (current === "pending") {
+      return res.status(400).json({ message: "Your explanation is already waiting for review" });
+    }
+    if (current === "approved") {
+      return res.status(400).json({ message: "This day has already been settled" });
+    }
+
+    leave.explanation = {
+      outcome,
+      note: text,
+      status: "pending",
+      submittedAt: new Date(),
+    };
+    await leave.save();
+    await leave.populate("employee", "name employeeId department profilePicture");
+
+    const payload = {
+      _id: leave._id,
+      status: leave.status,
+      leaveType: leave.leaveType,
+      explanation: "pending",
+    };
+    SocketService.toCompanyAdmins(leave.company, SocketService.events.LEAVE_REVIEWED, payload);
+    SocketService.statsUpdate(leave.company, "dashboard");
+
+    res.status(200).json({ message: "Explanation sent to your admin", leave });
+
+    setImmediate(async () => {
+      try {
+        const admins = await User.find({
+          company: leave.company,
+          role: "admin",
+          status: "active",
+        }).select("_id");
+        await Promise.all(
+          admins.map((admin) =>
+            createNotification({
+              recipient: admin._id,
+              sender: req.user._id,
+              company: leave.company,
+              type: "leave_request",
+              title: "Leave day explained",
+              message: `${leave.employee.name} explained the automatic leave on ${shortDate(
+                leave.startDate
+              )}: ${EXPLANATION_OUTCOMES[outcome]}. "${text}"`,
+              leaveId: leave._id,
+            }).catch((error) =>
+              console.error("Explanation notification failed:", error.message)
+            )
+          )
+        );
+      } catch (error) {
+        console.error("Explanation notification failed:", error.message);
+      }
+    });
+  } catch (error) {
+    res.status(500).json({ message: "Failed to send the explanation", error: error.message });
+  }
+});
+
+// Approve or decline an employee's explanation of an automatic leave day.
+router.put(
+  "/:id/explanation/review",
+  authenticateToken,
+  authorizeRoles("admin"),
+  async (req, res) => {
+    try {
+      const { decision, comment } = req.body || {};
+      if (!["approved", "rejected"].includes(decision)) {
+        return res.status(400).json({ message: "Decision must be approved or rejected" });
+      }
+      const reviewComment = String(comment || "").trim().slice(0, 500);
+
+      const leave = await Leave.findOne({
+        _id: req.params.id,
+        company: req.user.company._id,
+        isAutoMarked: true,
+        "explanation.status": "pending",
+      }).populate("employee", "name employeeId department email profilePicture");
+      if (!leave) {
+        return res.status(404).json({ message: "No explanation waiting for review on this leave" });
+      }
+      if (String(leave.employee._id) === String(req.user._id)) {
+        return res.status(403).json({ message: "Your own explanation must be reviewed by another admin" });
+      }
+
+      const employeeId = leave.employee._id;
+      const outcome = leave.explanation.outcome;
+      const day = shortDate(leave.startDate);
+      let message;
+      let removed = false;
+
+      if (decision === "rejected") {
+        leave.explanation.status = "rejected";
+        leave.explanation.reviewedBy = req.user._id;
+        leave.explanation.reviewedAt = new Date();
+        leave.explanation.reviewComment = reviewComment;
+        await leave.save();
+        message = `Your explanation for ${day} was declined. The day stays as ${leave.leaveType} leave.${
+          reviewComment ? ` Note: ${reviewComment}` : ""
+        }`;
+      } else if (outcome === "worked") {
+        // They were at work: the day was never leave. Removing the record is
+        // what returns it, as when punches that prove the day arrive late.
+        await Leave.deleteOne({ _id: leave._id });
+        removed = true;
+        message = `Your explanation for ${day} was approved. The automatic leave was removed and the day is back in your balance.`;
+      } else {
+        // Emergency leave sits outside the yearly allowance; sick and casual
+        // must have a day left to take this one.
+        if (leave.leaveType !== outcome && ["sick", "casual"].includes(outcome)) {
+          const owner = await User.findById(employeeId);
+          const balance = await owner.getLeaveBalance(outcome);
+          if ((balance?.remaining ?? 0) < (leave.totalDays || 1)) {
+            return res.status(400).json({
+              message: `${leave.employee.name} has no ${outcome} leave left, so the day cannot be moved to it. Decline the explanation or ask them to choose another reason.`,
+            });
+          }
+        }
+        const from = leave.leaveType;
+        leave.leaveType = outcome;
+        leave.explanation.status = "approved";
+        leave.explanation.reviewedBy = req.user._id;
+        leave.explanation.reviewedAt = new Date();
+        leave.explanation.reviewComment = reviewComment;
+        leave.reviewComments = `Explanation approved: recorded as ${outcome} leave instead of ${from} leave`;
+        leave.reviewedBy = req.user._id;
+        leave.reviewedDate = new Date();
+        await leave.save();
+        message = `Your explanation for ${day} was approved. The day is now recorded as ${outcome} leave.`;
+      }
+
+      const payload = { _id: leave._id, status: leave.status, removed, explanation: decision };
+      SocketService.toUser(employeeId, SocketService.events.LEAVE_REVIEWED, payload);
+      SocketService.toCompanyAdmins(leave.company, SocketService.events.LEAVE_REVIEWED, payload);
+      SocketService.statsUpdate(leave.company, "dashboard");
+
+      createNotification({
+        recipient: employeeId,
+        sender: req.user._id,
+        company: leave.company,
+        type: decision === "approved" ? "leave_approved" : "leave_rejected",
+        title: decision === "approved" ? "Explanation approved" : "Explanation declined",
+        message,
+        leaveId: removed ? null : leave._id,
+      }).catch((error) =>
+        console.error("Explanation decision notification failed:", error.message)
+      );
+
+      res.status(200).json({
+        message: decision === "approved" ? "Explanation approved" : "Explanation declined",
+        removed,
+        leave: removed ? null : leave,
+      });
+    } catch (error) {
+      res.status(500).json({ message: "Failed to review the explanation", error: error.message });
     }
   }
 );

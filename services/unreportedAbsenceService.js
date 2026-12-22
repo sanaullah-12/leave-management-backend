@@ -4,6 +4,7 @@ const WorkFromHome = require("../models/WorkFromHome");
 const AttendanceLog = require("../models/AttendanceLog");
 const AttendanceSettings = require("../models/AttendanceSettings");
 const AbsenceRuleRun = require("../models/AbsenceRuleRun");
+const { getHoliday, isPublicHoliday } = require("../utils/holidays");
 const SocketService = require("../socket/socketService");
 const { NotificationService, NOTIFICATION_EVENTS } = require("../notifications");
 const {
@@ -46,6 +47,14 @@ const {
  */
 
 const AUTO_MARK_SOURCE = "unreported_absence";
+
+/**
+ * The share of employees who must have a punch on a day before it is judged.
+ * Below it the day is treated as missing attendance, not as mass absence: an
+ * office where most people stayed home without telling anyone is far rarer
+ * than an agent that stopped part-way through the day.
+ */
+const MIN_ATTENDANCE_COVERAGE = 0.4;
 
 const DEFAULT_POLICY = Object.freeze({
   enabled: true,
@@ -136,6 +145,10 @@ async function markUnreportedAbsences({
     report.reason = "Not a working day";
     return report;
   }
+  if (isPublicHoliday(date)) {
+    report.reason = `Public holiday: ${getHoliday(date).name}`;
+    return report;
+  }
   // A day nobody has lived through cannot be an unreported absence. `force`
   // exists to re-run a day the server was down for, never to charge one that
   // has not happened - so it does not bypass this.
@@ -195,17 +208,26 @@ async function markUnreportedAbsences({
       .lean(),
   ]);
 
-  // Not one punch from anyone on a working day means the attendance feed is
-  // down (agent stopped, device unreachable), not that the whole office stayed
-  // home. Charging that day would put every employee who was present on leave,
-  // which is what happened on 2 and 5 October 2026. No leave is written; the
-  // day is set aside as awaiting attendance and judged on real punches once
-  // the agent delivers them, whether later today or days from now.
-  if (!punches.length) {
+  // Too few people with a punch on a working day means the attendance feed is
+  // down or only partly delivered (agent stopped, device unreachable, a sync
+  // cut short), not that the office stayed home. Charging that day puts
+  // everyone who was present on leave: with zero punches that happened on 2
+  // and 5 October 2026, and with three people's punches on 9 and 27 November
+  // 2026. No leave is written; the day is set aside as awaiting attendance and
+  // judged on real punches once the agent delivers the rest, whether later
+  // today or days from now. A catch-up pass that still finds too few waits
+  // again.
+  const punched = new Set(punches.map((p) => String(p.employeeId)));
+  const present = employees.filter(
+    (e) => e.employeeId && punched.has(String(e.employeeId))
+  ).length;
+  const expected = employees.filter((e) => e.employeeId).length;
+  if (!punches.length || present < Math.ceil(expected * MIN_ATTENDANCE_COVERAGE)) {
     report.ran = false;
     report.attendanceMissing = true;
-    report.reason =
-      "No attendance has arrived for anyone on this day; the attendance feed is likely down, so nobody was charged";
+    report.reason = punches.length
+      ? `Only ${present} of ${expected} employees have attendance on this day; the attendance feed is likely incomplete, so nobody was charged`
+      : "No attendance has arrived for anyone on this day; the attendance feed is likely down, so nobody was charged";
     if (!dryRun) {
       // $setOnInsert: a day already judged stays judged.
       await AbsenceRuleRun.updateOne(
@@ -217,7 +239,6 @@ async function markUnreportedAbsences({
     return report;
   }
 
-  const punched = new Set(punches.map((p) => String(p.employeeId)));
   const requestedWfh = new Set(wfhRequests.map((r) => String(r.employee)));
   const onLeave = new Set(leaves.map((l) => String(l.employee)));
 

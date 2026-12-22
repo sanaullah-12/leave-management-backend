@@ -1338,10 +1338,10 @@ router.get("/db/status-summary", authenticateToken, authorizeRoles("admin"), asy
       }
 
       const day = localDateString(log.timestamp);
-      // Weekends are not judged, exactly as lateHoursService does not judge
-      // them. A Saturday with two people catching up made the whole roster
+      // Weekends and public holidays are not judged, exactly as
+      // lateHoursService does not judge them. A Saturday with two people catching up made the whole roster
       // absent that day, because one punch is enough to call a day active.
-      if (lateHoursService.isWeekend(day)) continue;
+      if (lateHoursService.isNonWorkingDay(day)) continue;
 
       const key = `${log.id}|${day}`;
       const existing = firstByEmployeeDay.get(key);
@@ -1569,9 +1569,9 @@ router.get("/db/roster-day", authenticateToken, async (req, res) => {
       if (!people.has(code)) continue;
 
       const day = localDateString(log.timestamp);
-      // Weekends are not judged anywhere else either, so they are not judged
-      // here: one Saturday catch-up must not mark the roster absent.
-      if (lateHoursService.isWeekend(day)) continue;
+      // Weekends and public holidays are not judged anywhere else either, so
+      // they are not judged here: one Saturday catch-up must not mark the roster absent.
+      if (lateHoursService.isNonWorkingDay(day)) continue;
 
       punchedDays.add(day);
 
@@ -1605,14 +1605,14 @@ router.get("/db/roster-day", authenticateToken, async (req, res) => {
       );
     }
 
-    // The days worth reporting: weekdays already lived through that somebody
+    // The days worth reporting: working days already lived through that somebody
     // punched on or was approved away on.
     const todayIso = officeToday();
     const days = workModeService.helpers
       .eachDay(startDate, endDate)
       .filter((iso) => {
         if (iso > todayIso) return false;
-        if (lateHoursService.isWeekend(iso)) return false;
+        if (lateHoursService.isNonWorkingDay(iso)) return false;
         if (punchedDays.has(iso)) return true;
         for (const code of people.keys()) {
           if (schedule[code] && schedule[code][iso]) return true;
