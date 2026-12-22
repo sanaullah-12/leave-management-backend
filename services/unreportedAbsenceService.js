@@ -59,7 +59,7 @@ const MIN_ATTENDANCE_COVERAGE = 0.4;
 const DEFAULT_POLICY = Object.freeze({
   enabled: true,
   cutoffTime: "14:00",
-  leaveType: "annual",
+  leaveType: "casual",
   fallbackLeaveType: "unpaid",
 });
 
