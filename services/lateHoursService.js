@@ -37,11 +37,20 @@ const {
   displayDate,
   displayTime,
 } = require("../utils/timezone");
+const { isPublicHoliday } = require("../utils/holidays");
 
 /** Saturday and Sunday, read in UTC so a browser or server zone cannot shift it. */
 function isWeekend(dateString) {
   const day = new Date(`${dateString}T00:00:00Z`).getUTCDay();
   return day === 0 || day === 6;
+}
+
+/**
+ * A day nobody is expected at work: a weekend or a public holiday. Nobody is
+ * late or absent on one, so attendance judging skips it.
+ */
+function isNonWorkingDay(dateString) {
+  return isWeekend(dateString) || isPublicHoliday(dateString);
 }
 
 /**
@@ -176,7 +185,7 @@ function firstPunchPerDay(logs) {
 
   for (const log of logs) {
     const date = localDateString(log.timestamp);
-    if (isWeekend(date)) continue;
+    if (isNonWorkingDay(date)) continue;
 
     const existing = byDate.get(date);
     if (!existing || log.timestamp < existing) byDate.set(date, log.timestamp);
@@ -362,6 +371,7 @@ module.exports = {
   judgeDay,
   buildEntry,
   isWeekend,
+  isNonWorkingDay,
   shiftClock,
   emptySummary,
 };

@@ -106,7 +106,7 @@ function candidatesFrom(logs, today) {
     if (Number.isNaN(timestamp.getTime())) continue;
 
     const date = localDateString(timestamp);
-    if (lateHoursService.isWeekend(date)) continue;
+    if (lateHoursService.isNonWorkingDay(date)) continue;
     if (daysBetween(date, today) > MAX_AGE_DAYS) continue;
     // A punch dated in the future is a clock fault, not an arrival.
     if (daysBetween(today, date) > 0) continue;

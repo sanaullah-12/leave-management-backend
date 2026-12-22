@@ -34,3 +34,6 @@ dist-ssr
 storage/
 uploads/
 *.log
+
+# One-off script backups hold real employee records.
+scripts/backups/

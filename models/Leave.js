@@ -79,6 +79,41 @@ const leaveSchema = new mongoose.Schema({
   autoMarkedAt: {
     type: Date
   },
+  /**
+   * The employee's account of a day the absence rule charged automatically.
+   *
+   * Leave the system raised is the system's guess, so the person it charged
+   * may say what happened: they were ill (sick leave), had a personal or
+   * urgent matter (casual or emergency leave), or were in fact working and
+   * the punch was missed (no leave). An admin approves or declines it; until
+   * then the day stays as recorded.
+   */
+  explanation: {
+    outcome: {
+      type: String,
+      enum: ['sick', 'casual', 'emergency', 'worked']
+    },
+    note: {
+      type: String,
+      trim: true,
+      maxlength: [500, 'Explanation cannot exceed 500 characters']
+    },
+    status: {
+      type: String,
+      enum: ['pending', 'approved', 'rejected']
+    },
+    submittedAt: Date,
+    reviewedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User'
+    },
+    reviewedAt: Date,
+    reviewComment: {
+      type: String,
+      trim: true,
+      maxlength: 500
+    }
+  },
   attachments: [{
     filename: String,
     originalName: String,

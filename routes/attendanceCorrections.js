@@ -149,8 +149,8 @@ router.post("/", validate({ body: createSchema }), async (req, res) => {
         message: `Time changes can only be requested for the last ${MAX_AGE_DAYS} days.`,
       });
     }
-    if (lateHoursService.isWeekend(date)) {
-      return res.status(400).json({ message: "Weekends are not judged for lateness." });
+    if (lateHoursService.isNonWorkingDay(date)) {
+      return res.status(400).json({ message: "Weekends and public holidays are not judged for lateness." });
     }
 
     // The machine arrival is read here, never taken from the request, so the

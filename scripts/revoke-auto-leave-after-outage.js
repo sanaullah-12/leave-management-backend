@@ -12,8 +12,9 @@
  *
  * Only leave the rule created (isAutoMarked, source unreported_absence) is
  * considered, and only where the employee has a punch on that same day under
- * the same day window the rule uses. Leave anybody applied for is never
- * touched, and an auto-marked day with no punch is reported and kept.
+ * the office's own calendar day, or where the day is a public holiday (the rule
+ * should never have charged it). Leave anybody applied for is never touched,
+ * and an auto-marked working day with no punch is reported and kept.
  *
  * Leave balances are computed from approved leave, so removing the record is
  * what returns the day. Every removed document is written to a backup file
@@ -30,6 +31,8 @@ const mongoose = require("mongoose");
 const Leave = require("../models/Leave");
 const User = require("../models/User");
 const AttendanceLog = require("../models/AttendanceLog");
+const { localDayRange } = require("../utils/timezone");
+const { getHoliday, isPublicHoliday } = require("../utils/holidays");
 
 /**
  * unreportedAbsenceService.AUTO_MARK_SOURCE. Not imported: that module pulls in
@@ -98,14 +101,22 @@ async function main() {
       leaveType: leave.leaveType,
     };
 
+    if (isPublicHoliday(day)) {
+      revoke.push({ ...row, why: `public holiday (${getHoliday(day).name})`, leave });
+      continue;
+    }
+
+    // Punches are instants, judged on the office's calendar day, exactly as
+    // the rule and revokeForArrivedAttendance judge them.
+    const window = localDayRange(day, isoOf(leave.endDate));
     const punches = user?.employeeId
       ? await AttendanceLog.countDocuments({
           employeeId: user.employeeId,
-          timestamp: { $gte: dayStart(day), $lte: dayEnd(isoOf(leave.endDate)) },
+          timestamp: { $gte: window.start, $lte: window.end },
         })
       : 0;
 
-    if (punches > 0) revoke.push({ ...row, punches, leave });
+    if (punches > 0) revoke.push({ ...row, why: `${punches} punch(es)`, leave });
     else keep.push(row);
   }
 
@@ -116,8 +127,8 @@ async function main() {
       )
     );
 
-  console.log(`Present on the day - leave to revoke (${revoke.length}):`);
-  print(revoke, (r) => `${r.punches} punch(es)`);
+  console.log(`Present on the day or a holiday - leave to revoke (${revoke.length}):`);
+  print(revoke, (r) => r.why);
   console.log(`\nNo punch on the day - kept (${keep.length}):`);
   print(keep, () => "");
 

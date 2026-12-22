@@ -50,6 +50,8 @@ const WORKING_MODES = Object.freeze([
 /** YYYY-MM-DD for a Date, in the office timezone. */
 const dayKey = (value) => localDateString(new Date(value));
 
+const { isPublicHoliday } = require("../utils/holidays");
+
 /** Saturday and Sunday, matching the attendance module's working-day rule. */
 const isWeekend = (isoDate) => {
   const [y, m, d] = isoDate.split("-").map(Number);
@@ -226,7 +228,7 @@ function summariseRange({ days = {}, punchDays = new Set(), startDate, endDate }
       cursor.getUTCMonth() + 1
     )}-${pad(cursor.getUTCDate())}`;
     if (iso > endDate) break;
-    if (!isWeekend(iso)) {
+    if (!isWeekend(iso) && !isPublicHoliday(iso)) {
       counts[resolveDayMode(days[iso], punchDays.has(iso))] += 1;
     }
     cursor.setUTCDate(cursor.getUTCDate() + 1);
