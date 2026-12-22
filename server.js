@@ -280,8 +280,7 @@ app.use("/api", security.noStoreApi);
 // cannot send a bearer token) and are always server-generated WebP files with
 // random names. Nothing else under uploads/ is served: Employee Voice
 // attachments go through their authenticated download route.
-const uploadsPath = path.join(__dirname, "uploads");
-const profilesPath = path.join(uploadsPath, "profiles");
+const { profilesDir: profilesPath } = require("./utils/storagePaths");
 if (!fs.existsSync(profilesPath)) {
   fs.mkdirSync(profilesPath, { recursive: true });
 }
@@ -586,10 +585,11 @@ require("./socket/socketServer").init(server);
 // stop sending.
 require("./notifications").NotificationService.init();
 
-server.listen(PORT, () => {
-  console.log(`Server is running on port ${PORT}`);
-  console.log(`Real-time (Socket.IO) ready on the same port`);
-
+// Every job below queries the database on its first tick. With bufferCommands
+// off, a query issued while the connection is still opening fails at once
+// instead of waiting, so the jobs start on the first successful connection,
+// never merely when the port opens.
+const startBackgroundJobs = () => {
   // The office rule that converts an unexplained day into leave after the
   // cutoff. Idempotent and started after the listener, so a boot at any hour
   // catches up without double-charging anyone.
@@ -612,4 +612,15 @@ server.listen(PORT, () => {
     .catch((error) =>
       console.error("Release announcement failed:", error.message)
     );
+};
+
+server.listen(PORT, () => {
+  console.log(`Server is running on port ${PORT}`);
+  console.log(`Real-time (Socket.IO) ready on the same port`);
+
+  if (mongoose.connection.readyState === 1) {
+    startBackgroundJobs();
+  } else {
+    mongoose.connection.once("connected", startBackgroundJobs);
+  }
 });

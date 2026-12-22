@@ -123,13 +123,20 @@ router.post("/", authenticateToken, async (req, res) => {
       endDate: { $gte: start },
     });
     if (overlappingWfh) {
+      // "Dec 23", or "Dec 23 - Dec 24" for a range: read by people, not parsed.
+      const shortDay = (d) =>
+        new Date(`${isoDay(d)}T00:00:00Z`).toLocaleDateString("en-US", {
+          month: "short",
+          day: "numeric",
+          timeZone: "UTC",
+        });
+      const from = shortDay(overlappingWfh.startDate);
+      const to = shortDay(overlappingWfh.endDate);
       return res.status(400).json({
         success: false,
         message: `You already have a ${
           overlappingWfh.status
-        } work from home request covering ${isoDay(
-          overlappingWfh.startDate
-        )} to ${isoDay(overlappingWfh.endDate)}.`,
+        } work from home request for ${from === to ? from : `${from} - ${to}`}.`,
       });
     }
 

@@ -4,11 +4,11 @@ const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const { detectFileType } = require('../utils/fileSignature');
+const { profilesDir: uploadsDir } = require('../utils/storagePaths');
 
 // Profile pictures are public (they are shown in <img> tags, which cannot send
 // an Authorization header) and are therefore always re-encoded server-side:
 // whatever was uploaded, only a freshly generated WebP ever reaches disk.
-const uploadsDir = path.join(__dirname, '../uploads/profiles');
 if (!fs.existsSync(uploadsDir)) {
   fs.mkdirSync(uploadsDir, { recursive: true });
 }

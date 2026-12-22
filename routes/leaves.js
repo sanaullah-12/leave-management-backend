@@ -16,6 +16,7 @@ const {
   sendLeaveRequestNotification,
   sendLeaveStatusNotification,
 } = require("../utils/email");
+const { validateStartDate } = require("../services/leavePolicyService");
 
 const router = express.Router();
 
@@ -47,6 +48,11 @@ router.post("/", authenticateToken, async (req, res) => {
       return res
         .status(400)
         .json({ message: "End date must be after start date" });
+    }
+
+    const notice = validateStartDate(leaveType, startDate);
+    if (!notice.ok) {
+      return res.status(400).json({ message: notice.message });
     }
 
     // Check for overlapping leaves for the same employee
@@ -364,20 +370,21 @@ router.put(
         });
       }
 
-      // Send notifications to employee (non-blocking)
-      let emailNotificationFailed = false;
+      // The decision is already saved, so the email goes out in the background.
+      // Awaiting it held the reviewer on "Approving..." through the email
+      // service's retries and back-off (6s and more when delivery is failing).
+      // A failed send is logged; the in-app notification below still reaches
+      // the employee.
       let inAppNotificationFailed = false;
 
-      try {
-        // Try to send email notification to employee
-        await sendLeaveStatusNotification(leave.employee, leave, req.user);
-      } catch (emailError) {
-        console.error(
-          `Failed to send email notification to employee ${leave.employee.email}:`,
-          emailError.message
-        );
-        emailNotificationFailed = true;
-      }
+      Promise.resolve()
+        .then(() => sendLeaveStatusNotification(leave.employee, leave, req.user))
+        .catch((emailError) => {
+          console.error(
+            `Failed to send email notification to employee ${leave.employee.email}:`,
+            emailError.message
+          );
+        });
 
       // Real-time: the employee's own dashboard/leave list + the admin dashboard
       // both react instantly to the decision. Admins get it too, so a second
@@ -419,9 +426,6 @@ router.put(
       let message = `Leave request ${status} successfully`;
       let warnings = [];
 
-      if (emailNotificationFailed) {
-        warnings.push("Email notification to employee may have failed");
-      }
       if (inAppNotificationFailed) {
         warnings.push("In-app notification may have failed");
       }

@@ -14,13 +14,10 @@ const { detectFileType, safeDisplayName } = require("../utils/fileSignature");
  * are written under a random server-generated name whose extension comes from
  * the detected type - an uploaded .html/.svg/.js can never be stored as such.
  */
-const voiceDir = path.join(__dirname, "../storage/voice");
+const { voiceDir, legacyVoiceDir } = require("../utils/storagePaths");
 if (!fs.existsSync(voiceDir)) {
   fs.mkdirSync(voiceDir, { recursive: true });
 }
-
-// Attachments saved before storage moved out of the public uploads folder.
-const legacyVoiceDir = path.join(__dirname, "../uploads/voice");
 
 const ALLOWED = [
   "image/png",
