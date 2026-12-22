@@ -476,10 +476,10 @@ router.post("/:id/explanation", authenticateToken, async (req, res) => {
     }
     const text = String(note || "").trim();
     if (text.length < 3) {
-      return res.status(400).json({ message: "Add a short note about the day" });
+      return res.status(400).json({ message: "Write the reason for the day" });
     }
     if (text.length > 500) {
-      return res.status(400).json({ message: "Keep the note under 500 characters" });
+      return res.status(400).json({ message: "Keep the reason under 500 characters" });
     }
 
     const leave = await Leave.findOne({
@@ -497,7 +497,7 @@ router.post("/:id/explanation", authenticateToken, async (req, res) => {
     }
     const current = leave.explanation?.status;
     if (current === "pending") {
-      return res.status(400).json({ message: "Your explanation is already waiting for review" });
+      return res.status(400).json({ message: "Your new reason is already waiting for review" });
     }
     if (current === "approved") {
       return res.status(400).json({ message: "This day has already been settled" });
@@ -521,7 +521,7 @@ router.post("/:id/explanation", authenticateToken, async (req, res) => {
     SocketService.toCompanyAdmins(leave.company, SocketService.events.LEAVE_REVIEWED, payload);
     SocketService.statsUpdate(leave.company, "dashboard");
 
-    res.status(200).json({ message: "Explanation sent to your admin", leave });
+    res.status(200).json({ message: "New reason sent to your admin", leave });
 
     setImmediate(async () => {
       try {
@@ -537,10 +537,10 @@ router.post("/:id/explanation", authenticateToken, async (req, res) => {
               sender: req.user._id,
               company: leave.company,
               type: "leave_request",
-              title: "Leave day explained",
-              message: `${leave.employee.name} explained the automatic leave on ${shortDate(
+              title: "Leave reason to approve",
+              message: `${leave.employee.name} rewrote the reason for the automatic leave on ${shortDate(
                 leave.startDate
-              )}: ${EXPLANATION_OUTCOMES[outcome]}. "${text}"`,
+              )} (${EXPLANATION_OUTCOMES[outcome]}): "${text}"`,
               leaveId: leave._id,
             }).catch((error) =>
               console.error("Explanation notification failed:", error.message)
@@ -594,7 +594,7 @@ router.put(
         leave.explanation.reviewedAt = new Date();
         leave.explanation.reviewComment = reviewComment;
         await leave.save();
-        message = `Your explanation for ${day} was declined. The day stays as ${leave.leaveType} leave.${
+        message = `Your new reason for ${day} was declined. The day stays as ${leave.leaveType} leave with its recorded reason.${
           reviewComment ? ` Note: ${reviewComment}` : ""
         }`;
       } else if (outcome === "worked") {
@@ -602,7 +602,7 @@ router.put(
         // what returns it, as when punches that prove the day arrive late.
         await Leave.deleteOne({ _id: leave._id });
         removed = true;
-        message = `Your explanation for ${day} was approved. The automatic leave was removed and the day is back in your balance.`;
+        message = `Your reason for ${day} was approved. The automatic leave was removed and the day is back in your balance.`;
       } else {
         // Emergency leave sits outside the yearly allowance; sick and casual
         // must have a day left to take this one.
@@ -617,15 +617,20 @@ router.put(
         }
         const from = leave.leaveType;
         leave.leaveType = outcome;
+        // The employee's own words replace the rule's "No attendance..." text.
+        leave.reason = leave.explanation.note;
         leave.explanation.status = "approved";
         leave.explanation.reviewedBy = req.user._id;
         leave.explanation.reviewedAt = new Date();
         leave.explanation.reviewComment = reviewComment;
-        leave.reviewComments = `Explanation approved: recorded as ${outcome} leave instead of ${from} leave`;
+        leave.reviewComments =
+          from === outcome
+            ? "Reason updated by the employee and approved"
+            : `Reason approved: recorded as ${outcome} leave instead of ${from} leave`;
         leave.reviewedBy = req.user._id;
         leave.reviewedDate = new Date();
         await leave.save();
-        message = `Your explanation for ${day} was approved. The day is now recorded as ${outcome} leave.`;
+        message = `Your reason for ${day} was approved and is now on the leave, recorded as ${outcome} leave.`;
       }
 
       const payload = { _id: leave._id, status: leave.status, removed, explanation: decision };

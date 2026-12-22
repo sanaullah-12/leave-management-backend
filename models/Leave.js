@@ -82,11 +82,12 @@ const leaveSchema = new mongoose.Schema({
   /**
    * The employee's account of a day the absence rule charged automatically.
    *
-   * Leave the system raised is the system's guess, so the person it charged
-   * may say what happened: they were ill (sick leave), had a personal or
-   * urgent matter (casual or emergency leave), or were in fact working and
-   * the punch was missed (no leave). An admin approves or declines it; until
-   * then the day stays as recorded.
+   * The rule writes a reason of its own ("No attendance recorded..."). The
+   * person it charged rewrites it in their own words and says what the day
+   * was: ill (sick leave), a personal or urgent matter (casual or emergency
+   * leave), or working with a missed punch (no leave). When an admin approves,
+   * `note` becomes the leave's reason and the type follows `outcome`; until
+   * then, and if declined, the day stays as recorded.
    */
   explanation: {
     outcome: {

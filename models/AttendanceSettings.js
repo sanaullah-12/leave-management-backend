@@ -63,8 +63,9 @@ const attendanceSettingsSchema = new mongoose.Schema(
      *
      * After the cutoff on a working day, an employee with no punch, no leave
      * and no work-from-home request has not told anyone anything - so the day
-     * is recorded as annual leave with a reason saying exactly that. It stays
-     * reversible: an approved backdated WFH request revokes it.
+     * is recorded as casual leave with a reason saying exactly that. It stays
+     * reversible: an approved backdated WFH request revokes it, and the
+     * employee can rewrite the reason for an admin to approve.
      */
     unreportedAbsenceSettings: {
       enabled: {
@@ -84,7 +85,7 @@ const attendanceSettingsSchema = new mongoose.Schema(
       leaveType: {
         type: String,
         enum: ["annual", "casual", "sick", "unpaid"],
-        default: "annual",
+        default: "casual",
       },
       /** Used instead when the primary type has no balance left. */
       fallbackLeaveType: {

@@ -56,7 +56,7 @@ router.put(
       settings.unreportedAbsenceSettings = {
         enabled: enabled ?? current.enabled ?? true,
         cutoffTime: cutoffTime || current.cutoffTime || "14:00",
-        leaveType: leaveType || current.leaveType || "annual",
+        leaveType: leaveType || current.leaveType || "casual",
         fallbackLeaveType:
           fallbackLeaveType || current.fallbackLeaveType || "unpaid",
       };
