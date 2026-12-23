@@ -162,6 +162,18 @@ const compose = (headline, fields = [], footer = "") => {
 const REVIEW_IN_APP = "Please review this request inside Nexora.";
 const VIEW_IN_APP = "Open Nexora to view the details.";
 
+/** "Jim Rohn" and the words, as one line. Empty when there is no quote. */
+const quoteLine = (quote) =>
+  quote ? `"${quote.text}" - ${quote.author}` : "";
+
+const lateTitle = (lateStreak) =>
+  lateStreak >= 2 ? `Late ${lateStreak} days in a row` : "A gentle reminder";
+
+/** What a late employee reads first: a kind word, or the day's quote. */
+const lateOpening = ({ employeeName, quote }) =>
+  quoteLine(quote) ||
+  `Hi ${String(employeeName || "there").split(" ")[0]}, it happens to everyone. Tomorrow is a fresh start.`;
+
 // -- Template registry -----------------------------------------------------
 
 const TEMPLATES = {
@@ -204,18 +216,18 @@ A new version is live`,
    * is something an employee can act on.
    */
   [NOTIFICATION_EVENTS.ATTENDANCE_LATE_ARRIVAL]: {
-    inApp: ({ lateMinutes, totalLateMinutes, expected, punchIn }) => ({
-      title: "Late Arrival",
+    inApp: ({ employeeName, lateMinutes, totalLateMinutes, expected, punchIn, lateStreak, quote }) => ({
+      title: lateTitle(lateStreak),
       message:
+        `${lateOpening({ employeeName, quote })}\n` +
         `You are ${humanDuration(lateMinutes)} late today. ` +
         `Your total accumulated late time is now ${humanDuration(totalLateMinutes)}.` +
         (expected && punchIn ? ` (Expected ${expected}, punched in ${punchIn}.)` : ""),
     }),
-    push: ({ lateMinutes, totalLateMinutes }) => ({
-      title: "Late Arrival",
-      // The OS shows two lines: the second is the whole message, so it carries
-      // both figures rather than repeating the title.
+    push: ({ employeeName, lateMinutes, totalLateMinutes, lateStreak, quote }) => ({
+      title: lateTitle(lateStreak),
       body:
+        `${lateOpening({ employeeName, quote })}\n` +
         `You are ${humanDuration(lateMinutes)} late today. ` +
         `Your total accumulated late time is now ${humanDuration(totalLateMinutes)}.`,
     }),

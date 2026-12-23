@@ -54,6 +54,11 @@ const check = (label, condition, detail = "") => {
 const section = (title) => console.log(`\n== ${title} ==`);
 
 const request = async (method, path, token, body) => {
+  // Every request must name at least one task. The sections below are about
+  // other rules, so one is supplied unless a test sets its own.
+  if (method === "POST" && path === "/api/work-from-home") {
+    body = { plannedTasks: ["Test task"], ...body };
+  }
   const res = await fetch(`${BASE_URL}${path}`, {
     method,
     headers: {

@@ -168,7 +168,10 @@ class WebPushNotificationService {
           keys: subscription.keys,
         },
         payload,
-        { TTL: config.webPush.ttlSeconds }
+        {
+          TTL: config.webPush.ttlSeconds,
+          timeout: config.webPush.timeoutMs,
+        }
       );
 
       // Only written when it changes: a successful push on a healthy row would

@@ -110,12 +110,32 @@ function summariseEntries(entries = [], context = {}) {
   };
 }
 
+/**
+ * How many judged days in a row, up to the latest, were late.
+ *
+ * Only days with a punch are passed in, so a weekend, a holiday or a leave day
+ * neither adds to a run nor breaks it. One on-time day ends it.
+ *
+ * @returns {{lateStreak: number, streakFrom: string|null, streakTo: string|null}}
+ */
+function lateStreakOf(entries = []) {
+  const newestFirst = [...entries].sort((a, b) => b.date.localeCompare(a.date));
+  const firstOnTime = newestFirst.findIndex((entry) => !(entry.lateMinutes > 0));
+  const run = firstOnTime === -1 ? newestFirst : newestFirst.slice(0, firstOnTime);
+  return {
+    lateStreak: run.length,
+    streakFrom: run.length ? run[run.length - 1].date : null,
+    streakTo: run.length ? run[0].date : null,
+  };
+}
+
 /** The shape summariseEntries returns for an employee with nothing recorded. */
 function emptySummary() {
   return summariseEntries([], { daysConsidered: 0 });
 }
 
 module.exports = {
+  lateStreakOf,
   splitDuration,
   formatDuration,
   decimalHours,

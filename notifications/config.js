@@ -56,6 +56,10 @@ const config = {
     // offline. A day: an attendance or leave notification is still worth
     // reading tomorrow morning, and stale beyond that.
     ttlSeconds: int(process.env.PUSH_TTL_SECONDS, 86400),
+    // How long to wait on a push service that has gone quiet. Several routes
+    // wait for dispatch before they answer, so this must stay well under the
+    // app's own 15 second request timeout.
+    timeoutMs: int(process.env.PUSH_TIMEOUT_MS, 5000),
   },
 
   // -- WhatsApp ------------------------------------------------------------
