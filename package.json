@@ -13,7 +13,9 @@
     "deploy": "npm run build && npm start",
     "test": "echo \"Error: no test specified\" && exit 1",
     "audit:security": "npm audit --omit=dev --audit-level=high",
-    "test:security": "node scripts/security-smoke-test.js"
+    "test:security": "node scripts/security-smoke-test.js",
+    "start:local": "node scripts/start-local.js",
+    "seed:announcements": "node scripts/seed-demo-announcements.js"
   },
   "engines": {
     "node": ">=20.0.0",

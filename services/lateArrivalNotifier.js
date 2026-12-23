@@ -35,6 +35,7 @@
 
 const { NotificationService, NOTIFICATION_EVENTS } = require("../notifications");
 const lateHoursService = require("./lateHoursService");
+const { quoteFor } = require("./disciplineQuotes");
 const Notification = require("../models/Notification");
 const User = require("../models/User");
 const { localDateString } = require("../utils/timezone");
@@ -121,8 +122,8 @@ function candidatesFrom(logs, today) {
  * Judge one employee-day and notify if it was late.
  * Resolves to a short outcome string; never throws.
  */
-async function notifyOne({ user, code, date }) {
-  const dedupeKey = dedupeKeyFor(String(user._id), date);
+async function notifyOne({ user, code, date, keyFor = dedupeKeyFor, dryRun = false }) {
+  const dedupeKey = keyFor(String(user._id), date);
 
   // Cheap pre-check. The unique index is what actually guarantees at-most-once
   // when two syncs overlap; this just avoids the work in the common case.
@@ -144,14 +145,28 @@ async function notifyOne({ user, code, date }) {
   if (!entry) return "no_punch";
   if (!entry.isLate || entry.lateMinutes < 1) return "on_time";
 
+  if (dryRun) return "would_notify";
+
   // Only a late day pays for the accumulation window.
-  const result = await lateHoursService.getEmployeeLateHours({
-    employeeId: code,
-    startDate: accumulationStart(date),
-    endDate: date,
-    employee,
-    companyId: user.company,
-  });
+  const [result, { lateStreak }] = await Promise.all([
+    lateHoursService.getEmployeeLateHours({
+      employeeId: code,
+      startDate: accumulationStart(date),
+      endDate: date,
+      employee,
+      companyId: user.company,
+    }),
+    lateHoursService.getLateStreak({
+      employeeId: code,
+      endDate: date,
+      employee,
+      companyId: user.company,
+    }),
+  ]);
+
+  // The first late day gets a gentle note. From the second in a row, each day
+  // carries a different quote on discipline or time.
+  const quote = lateStreak >= 2 ? await quoteFor(user._id, lateStreak) : null;
 
   await NotificationService.dispatch({
     event: NOTIFICATION_EVENTS.ATTENDANCE_LATE_ARRIVAL,
@@ -171,6 +186,8 @@ async function notifyOne({ user, code, date }) {
       totalLateMinutes: result.summary.totalLateMinutes,
       totalLateDisplay: result.summary.totalLateDisplay,
       lateDays: result.summary.lateDays,
+      lateStreak,
+      quote,
       accumulationFrom: result.dateRange.from,
       policy: result.policy.policy,
     },
@@ -277,7 +294,50 @@ async function notifyForEmployeeDay({ employeeCode, date, companyId }) {
   return notifyOne({ user, code: String(employeeCode), date });
 }
 
+/**
+ * Notify everyone who is late on one day, whatever they were sent before.
+ *
+ * For the day this feature is released: people late that morning already have
+ * the older, plain notice, which would block the new one. It uses its own key,
+ * so running it twice still sends each person one message. Every other day is
+ * covered by notifyForLogs as the punches arrive.
+ *
+ * @returns {Promise<Array<{name: string, employeeId: string, outcome: string}>>}
+ */
+async function notifyEveryoneLateOn({ date, companyId, dryRun = false }) {
+  if (lateHoursService.isNonWorkingDay(date)) return [];
+
+  const users = await User.find({
+    employeeId: { $exists: true, $nin: [null, ""] },
+    ...(companyId ? { company: companyId } : {}),
+    isActive: { $ne: false },
+    status: "active",
+  })
+    .select("_id name employeeId department company")
+    .lean();
+
+  const results = [];
+  for (const user of users) {
+    const code = String(user.employeeId);
+    let outcome;
+    try {
+      outcome = await notifyOne({
+        user,
+        code,
+        date,
+        dryRun,
+        keyFor: (userId, day) => `late-release:${userId}:${day}`,
+      });
+    } catch (error) {
+      outcome = `failed: ${error.message}`;
+    }
+    results.push({ name: user.name, employeeId: code, outcome });
+  }
+  return results;
+}
+
 module.exports = {
+  notifyEveryoneLateOn,
   notifyForLogs,
   notifyForEmployeeDay,
   dedupeKeyFor,

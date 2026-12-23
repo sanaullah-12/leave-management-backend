@@ -30,7 +30,7 @@ const AttendanceDbService = require("./attendanceDbService");
 const AttendanceSettingsService = require("./AttendanceSettingsService");
 const attendanceCorrectionService = require("./attendanceCorrectionService");
 const { judgeArrival, formatLateness } = require("../utils/lateness");
-const { summariseEntries, emptySummary } = require("../utils/lateHours");
+const { summariseEntries, emptySummary, lateStreakOf } = require("../utils/lateHours");
 const {
   localDateString,
   localTimeString,
@@ -38,6 +38,30 @@ const {
   displayTime,
 } = require("../utils/timezone");
 const { isPublicHoliday } = require("../utils/holidays");
+
+/**
+ * How far back a run of late days is followed. The run is counted over this
+ * window whatever range is on screen, so the Late Time page and the
+ * notification always give the same number of days.
+ */
+const STREAK_LOOKBACK_DAYS = 60;
+
+/** `days` before a YYYY-MM-DD day. */
+function daysBefore(dateString, days) {
+  const date = new Date(`${dateString}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() - days);
+  return date.toISOString().slice(0, 10);
+}
+
+/** The earlier of the range's own start and the streak window's. */
+function streakReadStart(startDate, endDate) {
+  const lookback = daysBefore(endDate, STREAK_LOOKBACK_DAYS);
+  return lookback < startDate ? lookback : startDate;
+}
+
+/** Entries inside the streak window, whatever wider range was read. */
+const streakEntries = (entries, endDate) =>
+  entries.filter((e) => e.date >= daysBefore(endDate, STREAK_LOOKBACK_DAYS));
 
 /** Saturday and Sunday, read in UTC so a browser or server zone cannot shift it. */
 function isWeekend(dateString) {
@@ -253,6 +277,18 @@ async function getEmployeeLateHours({
   };
 }
 
+/** One employee's run of late days ending at their latest punch by `endDate`. */
+async function getLateStreak({ employeeId, endDate, employee, companyId }) {
+  const { entries } = await getEmployeeLateHours({
+    employeeId,
+    startDate: daysBefore(endDate, STREAK_LOOKBACK_DAYS),
+    endDate,
+    employee,
+    companyId,
+  });
+  return lateStreakOf(entries);
+}
+
 /**
  * Late hours for everyone, in one pass over the range.
  *
@@ -270,16 +306,17 @@ async function getRosterLateHours({
   recentLimit = 20,
   companyId = null,
 }) {
+  const readFrom = streakReadStart(startDate, endDate);
   const [base, logs, corrections] = await Promise.all([
     resolveBasePolicy({ previewPolicy }),
     AttendanceDbService.fetchNormalizedLogs({
       employeeIds: null,
-      startDate,
+      startDate: readFrom,
       endDate,
     }),
     attendanceCorrectionService.loadApprovedCorrections({
       companyId,
-      startDate,
+      startDate: readFrom,
       endDate,
     }),
   ]);
@@ -303,7 +340,7 @@ async function getRosterLateHours({
     const person = directory.get(code) || null;
     const punches = firstPunchPerDay(employeeLogs);
 
-    const entries = [...punches.entries()].map(([date, timestamp]) =>
+    const readEntries = [...punches.entries()].map(([date, timestamp]) =>
       buildEntry({
         timestamp,
         dayPolicy: resolveDayPolicy({ date, employee: person, base }),
@@ -316,6 +353,10 @@ async function getRosterLateHours({
       })
     );
 
+    // The streak may reach back past the range; every other figure must not.
+    const entries = readEntries.filter((entry) => entry.date >= startDate);
+    if (!entries.length) continue;
+
     const summary = summariseEntries(entries, {
       daysConsidered: entries.length,
     });
@@ -325,6 +366,7 @@ async function getRosterLateHours({
       name: person?.name || null,
       department: person?.department || null,
       ...summary,
+      ...lateStreakOf(streakEntries(readEntries, endDate)),
     });
 
     entries
@@ -366,6 +408,7 @@ async function getRosterLateHours({
 module.exports = {
   getEmployeeLateHours,
   getRosterLateHours,
+  getLateStreak,
   resolveBasePolicy,
   resolveDayPolicy,
   judgeDay,

@@ -249,6 +249,13 @@ router.post("/", authenticateToken, async (req, res) => {
       }
     });
   } catch (error) {
+    // Something the person can correct, such as a reason that is too long.
+    if (error.name === "ValidationError") {
+      return res.status(400).json({
+        success: false,
+        message: Object.values(error.errors)[0]?.message || "Check the request",
+      });
+    }
     console.error("WFH submission error:", error);
     res.status(500).json({
       success: false,
@@ -481,9 +488,18 @@ router.put(
         .populate("reviewedBy", "name");
 
       if (!request) {
+        // Say what became of it, so a second click does not read as a failure.
+        const decided = await WorkFromHome.findOne({
+          _id: req.params.id,
+          company: req.user.company._id,
+        })
+          .select("status")
+          .lean();
         return res.status(404).json({
           success: false,
-          message: "Request not found or already reviewed",
+          message: decided
+            ? `This request was already ${decided.status}`
+            : "Request not found",
         });
       }
 
@@ -530,34 +546,32 @@ router.put(
         }
       }
 
-      let notificationFailed = false;
-      try {
-        if (status === "approved") {
-          await notifyWfhApproval(request, request.employee);
-        } else {
-          await notifyWfhRejection(request, request.employee, reviewComments);
-        }
-      } catch (error) {
-        console.error(
-          `WFH decision notification failed for ${request._id}:`,
-          error.message
-        );
-        notificationFailed = true;
-      }
-
       res.json({
         success: true,
         message: `Work from home request ${status}${
           reversedLeave
             ? `. ${reversedLeave.days} automatically recorded leave day(s) were returned`
             : ""
-        }${
-          notificationFailed
-            ? ", but the notification to the employee may have failed"
-            : ""
         }`,
         request: serialize(request),
         reversedLeave,
+      });
+
+      // Sent after the response, as on submit: the decision is already saved,
+      // and a slow push service must not make it look as if it failed.
+      setImmediate(async () => {
+        try {
+          if (status === "approved") {
+            await notifyWfhApproval(request, request.employee);
+          } else {
+            await notifyWfhRejection(request, request.employee, reviewComments);
+          }
+        } catch (error) {
+          console.error(
+            `WFH decision notification failed for ${request._id}:`,
+            error.message
+          );
+        }
       });
     } catch (error) {
       console.error("WFH review error:", error);
